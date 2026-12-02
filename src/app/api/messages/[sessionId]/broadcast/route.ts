@@ -13,6 +13,9 @@ import { writeFile, readFile, mkdir } from "fs/promises";
 export const normalizeBroadcastJid = sanitizePhoneToJid;
 
 const MEDIA_DIR = path.join(process.cwd(), "data", "media");
+const SESSION_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const MAX_UPLOAD_BYTES = (Number(process.env.MAX_UPLOAD_SIZE_MB) || 50) * 1024 * 1024;
+const ALLOWED_UPLOAD_EXTS = new Set([".jpg", ".jpeg", ".png", ".gif", ".webp", ".mp4", ".mov", ".webm", ".mp3", ".ogg", ".opus", ".m4a", ".wav", ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".csv", ".txt", ".zip"]);
 
 const broadcastBodySchema = z.object({
     recipients: z.array(z.string()).min(1),
@@ -105,6 +108,16 @@ export async function POST(
         }
 
         const { sessionId } = await params;
+
+        // Security: validate sessionId format and authorize BEFORE touching the filesystem
+        if (!SESSION_ID_RE.test(sessionId)) {
+            return NextResponse.json({ status: false, message: "Invalid sessionId", error: "Invalid sessionId" }, { status: 400 });
+        }
+        const canAccess = await canAccessSession(user.id, user.role, sessionId);
+        if (!canAccess) {
+            return NextResponse.json({ status: false, message: "Forbidden", error: "Forbidden" }, { status: 403 });
+        }
+
         const contentType = request.headers.get("content-type") || "";
 
         let recipientsInput: string[] = [];
@@ -157,16 +170,24 @@ export async function POST(
                 if (!existsSync(MEDIA_DIR)) {
                     await mkdir(MEDIA_DIR, { recursive: true });
                 }
+                if (file.size > MAX_UPLOAD_BYTES) {
+                    return NextResponse.json({ status: false, message: "File too large", error: "File too large" }, { status: 413 });
+                }
                 const arrayBuf = await file.arrayBuffer();
                 buffer = Buffer.from(arrayBuf);
-                const fileExt = path.extname(file.name) || (
+                const rawExt = path.extname(file.name).toLowerCase();
+                const fileExt = (rawExt && ALLOWED_UPLOAD_EXTS.has(rawExt) ? rawExt : "") || (
                     type === "image" ? ".jpeg" :
                     type === "video" ? ".mp4" :
                     type === "audio" ? ".mp3" : ".bin"
                 );
                 const uniqueId = crypto.randomBytes(8).toString("hex");
                 const savedFilename = `${sessionId}-${uniqueId}${fileExt}`;
-                await writeFile(path.join(MEDIA_DIR, savedFilename), buffer);
+                const savePath = path.resolve(MEDIA_DIR, savedFilename);
+                if (!savePath.startsWith(path.resolve(MEDIA_DIR) + path.sep)) {
+                    return NextResponse.json({ status: false, message: "Invalid file path", error: "Invalid file path" }, { status: 400 });
+                }
+                await writeFile(savePath, buffer);
                 mediaUrl = `/api/media/${encodeURIComponent(savedFilename)}`;
                 if (!fileName) fileName = file.name;
                 if (!mediaType) mediaType = file.type || null;
@@ -251,11 +272,6 @@ export async function POST(
                 { status: false, message: "No valid recipient JIDs provided", error: "No valid recipient JIDs" },
                 { status: 400 }
             );
-        }
-
-        const canAccess = await canAccessSession(user.id, user.role, sessionId);
-        if (!canAccess) {
-            return NextResponse.json({ status: false, message: "Forbidden", error: "Forbidden" }, { status: 403 });
         }
 
         const instance = waManager.getInstance(sessionId);

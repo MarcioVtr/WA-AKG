@@ -34,8 +34,9 @@ export async function POST(req: Request) {
         // @ts-ignore
         const config = await prisma.systemConfig.upsert({
             where: { id: "default" },
-            update: { appName, logoUrl, faviconUrl, timezone, enableRegistration: enableRegistration ?? true },
-            create: { id: "default", appName, logoUrl: logoUrl || "", faviconUrl: faviconUrl || "/favicon.ico", timezone: timezone || "Asia/Jakarta", enableRegistration: enableRegistration ?? true }
+            // Only change enableRegistration when explicitly sent; never re-open registration by omission
+            update: { appName, logoUrl, faviconUrl, timezone, ...(typeof enableRegistration === "boolean" ? { enableRegistration } : {}) },
+            create: { id: "default", appName, logoUrl: logoUrl || "", faviconUrl: faviconUrl || "/favicon.ico", timezone: timezone || "Asia/Jakarta", enableRegistration: enableRegistration === true }
         });
 
         return NextResponse.json({ status: true, message: "System settings updated", data: config });
