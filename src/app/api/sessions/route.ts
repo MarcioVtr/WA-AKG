@@ -37,8 +37,14 @@ export async function POST(request: NextRequest) {
             return NextResponse.json({ status: false, message: "Session name is required", error: "Session name is required" }, { status: 400 });
         }
 
+        // Security: custom sessionId is used in file names and URLs — restrict charset
+        if (sessionId !== undefined && sessionId !== null && sessionId !== "" &&
+            (typeof sessionId !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(sessionId))) {
+            return NextResponse.json({ status: false, message: "sessionId may only contain letters, numbers, '_' and '-' (max 64)", error: "Invalid sessionId" }, { status: 400 });
+        }
+
         // Create session for the authenticated user
-        const session = await waManager.createSession(user.id, name, sessionId);
+        const session = await waManager.createSession(user.id, name, sessionId || undefined);
         return NextResponse.json({ status: true, message: "Session created successfully", data: session });
     } catch (error) {
         console.error("Create session error:", error);
