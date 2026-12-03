@@ -303,7 +303,7 @@ export function ChatList({ sessionId, onSelectChat, selectedJid }: ChatListProps
     // Label dots per JID — {colorHex}[]
     const [chatLabelMap, setChatLabelMap] = useState<Map<string, {colorHex: string}[]>>(new Map());
 
-    const { getSocket, joinSession } = useSocket();
+    const { getSocket, joinSession, connected } = useSocket();
     const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const cursorRef = useRef<string | undefined>(undefined);
     const chatsRef = useRef<ChatContact[]>(chats);
@@ -372,9 +372,7 @@ export function ChatList({ sessionId, onSelectChat, selectedJid }: ChatListProps
     useEffect(() => {
         const socket = getSocket();
         if (!socket) return;
-        const onConnect = () => joinSession(sessionId);
-        if (socket.connected) joinSession(sessionId);
-        socket.on("connect", onConnect);
+        joinSession(sessionId);
         const handler = async (incoming: any[]) => {
             const newMessages = incoming.filter(msg => msg.remoteJid && matchesFilter(msg.remoteJid, filter));
             if (newMessages.length === 0) return;
@@ -398,8 +396,43 @@ export function ChatList({ sessionId, onSelectChat, selectedJid }: ChatListProps
             if (needsReload) fetchChats();
         };
         socket.on("message.update", handler);
-        return () => { socket.off("connect", onConnect); socket.off("message.update", handler); };
-    }, [sessionId, getSocket, joinSession, fetchChats, filter]);
+        return () => { socket.off("message.update", handler); };
+    }, [sessionId, getSocket, joinSession, fetchChats, filter, connected]);
+
+    // Safety net: silently refresh the first page periodically while visible,
+    // so the list stays current even if a real-time event is missed.
+    useEffect(() => {
+        if (!filterReady || searchQuery) return;
+        let cancelled = false;
+        const refresh = async () => {
+            if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+            try {
+                const rawChats: any = await getChatsStatus(sessionId, PAGE_SIZE, undefined, undefined, filter);
+                if (cancelled || !Array.isArray(rawChats)) return;
+                setChats(prev => {
+                    const merged = new Map(prev.map(c => [c.jid, c]));
+                    let changed = false;
+                    rawChats.forEach((c: any) => {
+                        const existing = merged.get(c.jid);
+                        const newTs = c.lastMessage?.timestamp ? new Date(c.lastMessage.timestamp).getTime() : 0;
+                        const oldTs = existing?.lastMessage?.timestamp ? new Date(existing.lastMessage.timestamp).getTime() : 0;
+                        if (!existing || newTs > oldTs) {
+                            merged.set(c.jid, { ...existing, ...c });
+                            changed = true;
+                        }
+                    });
+                    if (!changed) return prev;
+                    return Array.from(merged.values()).sort((a, b) => {
+                        const tA = a.lastMessage?.timestamp ? new Date(a.lastMessage.timestamp).getTime() : 0;
+                        const tB = b.lastMessage?.timestamp ? new Date(b.lastMessage.timestamp).getTime() : 0;
+                        return tB - tA;
+                    });
+                });
+            } catch { /* ignore transient errors */ }
+        };
+        const timer = setInterval(refresh, 10000);
+        return () => { cancelled = true; clearInterval(timer); };
+    }, [sessionId, filter, filterReady, searchQuery]);
 
     // Fetch label assignments for all chats
     useEffect(() => {

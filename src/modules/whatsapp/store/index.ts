@@ -85,7 +85,8 @@ export const bindSessionStore = (sock: WASocket, sessionId: string, io: Server |
                 ...m,
                 timestamp: m.timestamp instanceof Date ? m.timestamp.toISOString() : m.timestamp
             }));
-            logger.debug("Socket", `Emitting message.update for ${serialized.length} messages in session ${sessionId}`);
+            const listeners = io?.sockets?.adapter?.rooms?.get(sessionId)?.size ?? 0;
+            logger.info("Socket", `Emitting message.update (${serialized.length} msg) to room ${sessionId} - ${listeners} listener(s)${io ? "" : " [io missing]"}`);
             io?.to(sessionId).emit('message.update', serialized);
         }
     });
