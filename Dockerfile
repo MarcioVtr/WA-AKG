@@ -19,9 +19,8 @@ RUN npm ci --legacy-peer-deps --include=dev && npm cache clean --force
 COPY . .
 RUN npx prisma@5.22.0 generate && npm run build
 
-# Strip devDeps from node_modules after build
-# tsx needed at runtime, kept explicitly
-RUN npm prune --omit=dev && npm install --no-save tsx typescript prisma@5.22.0
+# Keep devDependencies: the runtime needs tsx (server entry) and the prisma CLI (db push at startup).
+# A prune + "npm install --no-save" under NODE_ENV=production silently skips them, because they are devDependencies.
 
 # Production image
 FROM node:26-alpine AS runner
