@@ -237,7 +237,7 @@ export function ChatWindow({ sessionId, jid, name, onBack }: ChatWindowProps) {
     // Interactive message dialog state
     const [interactiveDialogOpen, setInteractiveDialogOpen] = useState(false);
 
-    const { getSocket, joinSession } = useSocket();
+    const { getSocket, joinSession, connected } = useSocket();
     const getDateLabel = useDateLabel();
 
     const scrollToBottom = useCallback((smooth = true) => {
@@ -273,9 +273,7 @@ export function ChatWindow({ sessionId, jid, name, onBack }: ChatWindowProps) {
     useEffect(() => {
         const socket = getSocket();
         if (!socket) return;
-        const onConnect = () => joinSession(sessionId);
-        if (socket.connected) joinSession(sessionId);
-        socket.on("connect", onConnect);
+        joinSession(sessionId);
         const normalizedJid = jid.endsWith("@c.us") ? jid.replace("@c.us", "@s.whatsapp.net") : jid;
         const handler = (newMessages: Message[]) => {
             setMessages(prev => {
@@ -287,8 +285,31 @@ export function ChatWindow({ sessionId, jid, name, onBack }: ChatWindowProps) {
             });
         };
         socket.on("message.update", handler);
-        return () => { socket.off("connect", onConnect); socket.off("message.update", handler); };
-    }, [sessionId, jid, getSocket, joinSession]);
+        return () => { socket.off("message.update", handler); };
+    }, [sessionId, jid, getSocket, joinSession, connected]);
+
+    // Safety net: re-fetch the latest page periodically while the tab is visible,
+    // so new messages show up even if a real-time event is missed.
+    useEffect(() => {
+        let cancelled = false;
+        const refresh = async () => {
+            if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+            try {
+                const data: any = await getChatMessages(sessionId, jid, PAGE_LIMIT);
+                if (cancelled || !data?.messages?.length) return;
+                setMessages(prev => {
+                    const known = new Set(prev.map(m => m.keyId));
+                    const fresh = (data.messages as Message[]).filter(m => !known.has(m.keyId));
+                    if (fresh.length === 0) return prev;
+                    return [...prev, ...fresh].sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
+                });
+            } catch { /* ignore transient errors */ }
+        };
+        const timer = setInterval(refresh, 10000);
+        const onVisible = () => { if (document.visibilityState === "visible") refresh(); };
+        document.addEventListener("visibilitychange", onVisible);
+        return () => { cancelled = true; clearInterval(timer); document.removeEventListener("visibilitychange", onVisible); };
+    }, [sessionId, jid]);
 
     useEffect(() => { if (autoScroll) scrollToBottom(false); }, [messages, autoScroll, scrollToBottom]);
 

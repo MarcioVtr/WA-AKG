@@ -251,7 +251,7 @@ export default function BroadcastPage() {
         setImportDialogOpen(false);
     };
 
-    const { getSocket, joinSession } = useSocket();
+    const { getSocket, joinSession, connected } = useSocket();
 
     // Clean up file preview URL on unmount or file change
     useEffect(() => {
@@ -291,7 +291,7 @@ export default function BroadcastPage() {
             socket.off("connect", onConnect);
             socket.off("broadcast.progress", handler);
         };
-    }, [sessionId, getSocket, joinSession, t]);
+    }, [sessionId, getSocket, joinSession, t, connected]);
 
     // Fetch history
     const fetchHistory = useCallback(async () => {
