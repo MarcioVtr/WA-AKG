@@ -136,6 +136,7 @@ function LabelAssignPopover({ sessionId, jid, children }: { sessionId: string; j
                     isAssigned ? next.delete(labelId) : next.add(labelId);
                     return next;
                 });
+                window.dispatchEvent(new Event("wa-akg:labels-changed"));
                 toast.success(isAssigned ? "Label removed" : "Label assigned");
             }
         } catch (e) {
@@ -435,26 +436,49 @@ export function ChatList({ sessionId, onSelectChat, selectedJid }: ChatListProps
     }, [sessionId, filter, filterReady, searchQuery]);
 
     // Fetch label assignments for all chats
-    useEffect(() => {
+    const loadLabelMap = useCallback(async () => {
         if (!sessionId) return;
-        (async () => {
-            try {
-                // Batch fetch all chat-label assignments in 1 call
-                const res = await fetch(`/api/labels/${sessionId}/chats`);
-                if (!res.ok) return;
-                const data = await res.json();
-                const map = new Map<string, { colorHex: string }[]>();
-                for (const cl of (data.data || [])) {
-                    const jid = cl.chatJid;
-                    if (!map.has(jid)) map.set(jid, []);
-                    map.get(jid)!.push({ colorHex: cl.colorHex });
-                }
-                setChatLabelMap(map);
-            } catch (e) {
-                console.error("Failed to load label assignments", e);
+        try {
+            // Batch fetch all chat-label assignments in 1 call
+            const res = await fetch(`/api/labels/${sessionId}/chats`, { cache: "no-store" });
+            if (!res.ok) return;
+            const data = await res.json();
+            const map = new Map<string, { colorHex: string }[]>();
+            for (const cl of (data.data || [])) {
+                const jid = cl.chatJid;
+                if (!map.has(jid)) map.set(jid, []);
+                map.get(jid)!.push({ colorHex: cl.colorHex });
             }
-        })();
+            setChatLabelMap(prev => {
+                // Avoid re-rendering the list when nothing changed
+                if (prev.size === map.size && Array.from(map.entries()).every(([k, v]) => {
+                    const o = prev.get(k);
+                    return !!o && o.length === v.length && o.every((x, i) => x.colorHex === v[i].colorHex);
+                })) return prev;
+                return map;
+            });
+        } catch (e) {
+            console.error("Failed to load label assignments", e);
+        }
     }, [sessionId]);
+
+    // Load on mount, when labels are changed in this tab, on new messages and
+    // periodically (labels can also be changed via API, e.g. by the n8n bot).
+    useEffect(() => {
+        loadLabelMap();
+        const onChanged = () => loadLabelMap();
+        window.addEventListener("wa-akg:labels-changed", onChanged);
+        const timer = setInterval(() => {
+            if (document.visibilityState === "visible") loadLabelMap();
+        }, 10000);
+        const socket = getSocket();
+        socket?.on("message.update", onChanged);
+        return () => {
+            window.removeEventListener("wa-akg:labels-changed", onChanged);
+            clearInterval(timer);
+            socket?.off("message.update", onChanged);
+        };
+    }, [loadLabelMap, getSocket, connected]);
 
     const handleSearchChange = (val: string) => {
         setSearchInput(val);
